@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Smart Budget 가계부</title>
+<style>
+  :root {
+    --bg: #f4f6fb; --card: #fff; --text: #1f2937; --muted: #6b7280; --line: #e5e7eb;
+    --primary: #4f46e5; --income: #2563eb; --expense: #e11d48; --transfer: #0d9488; --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Pretendard", "Malgun Gothic", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+  h1 { font-size: 1.3rem; margin: 0; }
+  .month-nav { display: flex; align-items: center; gap: 8px; }
+  .month-nav h2 { margin: 0; font-size: 1.25rem; min-width: 130px; text-align: center; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 7px 12px; color: var(--text); }
+  button:hover { background: #f3f4f6; }
+  button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+  button.primary:hover { filter: brightness(1.08); }
+  button.danger { color: var(--expense); }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .card { background: var(--card); border-radius: var(--radius); padding: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .card .label { font-size: .82rem; color: var(--muted); }
+  .card .value { font-size: 1.2rem; font-weight: 700; margin-top: 4px; word-break: keep-all; }
+  .card.final { background: var(--primary); color: #fff; }
+  .card.final .label { color: #e0e7ff; }
+  .inc { color: var(--income); } .exp { color: var(--expense); } .trf { color: var(--transfer); }
+  .assets { display: grid; grid-template-columns: repeat(4, 1fr) auto; gap: 10px; margin-bottom: 14px; align-items: stretch; }
+  .assets .card { padding: 10px 14px; }
+  .assets .value { font-size: 1.05rem; }
+  .sub { font-size: .74rem; color: var(--muted); margin-top: 3px; line-height: 1.35; }
+  .sub.warn { color: var(--expense); font-weight: 600; }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; margin-top: 5px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--primary); }
+  .bar.over > i { background: var(--expense); }
+  .badge { font-size: .68rem; background: #eef2ff; color: var(--primary); border-radius: 6px; padding: 1px 5px; margin-left: 4px; font-weight: 600; }
+  .badge.auto { background: #ccfbf1; color: var(--transfer); }
+  .main { display: grid; grid-template-columns: 1fr 340px; gap: 14px; align-items: start; }
+  .calendar { background: var(--card); border-radius: var(--radius); padding: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+  .cal-head, .cal-body { display: grid; grid-template-columns: repeat(7, 1fr); }
+  .cal-head div { text-align: center; font-size: .85rem; font-weight: 600; padding: 6px 0; color: var(--muted); }
+  .cal-head div:first-child, .day.sun .num { color: var(--expense); }
+  .cal-head div:last-child, .day.sat .num { color: var(--income); }
+  .day { min-height: 92px; border-top: 1px solid var(--line); padding: 6px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; transition: background .15s; min-width: 0; }
+  .day:hover { background: #eef2ff; }
+  .day.empty { cursor: default; background: transparent; }
+  .day.today .num { background: var(--primary); color: #fff !important; border-radius: 50%; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; }
+  .num { font-size: .85rem; font-weight: 600; }
+  .amt { font-size: .78rem; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* 알림 테스트창 */
+  .panel h3 { margin: 0 0 8px; font-size: 1rem; }
+  textarea { font: inherit; width: 100%; min-height: 76px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; resize: vertical; }
+  .samples { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0 8px; }
+  .samples button { font-size: .72rem; padding: 3px 7px; border-radius: 8px; }
+  .result { margin-top: 10px; font-size: .84rem; border-radius: 10px; padding: 10px; background: #f9fafb; display: none; }
+  .result.show { display: block; }
+  .result.ok { background: #ecfdf5; } .result.bad { background: #fff1f2; }
+  .result dl { display: grid; grid-template-columns: 70px 1fr; gap: 3px 8px; margin: 6px 0 0; }
+  .result dt { color: var(--muted); }
+  .result dd { margin: 0; font-weight: 600; }
+  .log { list-style: none; padding: 0; margin: 10px 0 0; font-size: .76rem; }
+  .log li { padding: 6px 0; border-top: 1px solid var(--line); }
+  .log .st { font-weight: 700; margin-right: 4px; }
+  .log .txt { color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 모달 */
+  .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: none; align-items: center; justify-content: center; padding: 12px; z-index: 10; }
+  .modal-bg.open { display: flex; }
+  .modal { background: #fff; border-radius: var(--radius); width: 100%; max-width: 520px; max-height: 92vh; overflow: auto; padding: 18px; }
+  .modal h3 { margin: 0 0 12px; display: flex; justify-content: space-between; align-items: center; }
+  .tx-list { list-style: none; margin: 0 0 14px; padding: 0; }
+  .tx-list li { display: flex; align-items: center; gap: 8px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .tx-list .info { flex: 1; min-width: 0; }
+  .tx-list .info small { color: var(--muted); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tx-list .info small.exp { color: var(--expense); }
+  .tx-list .money { font-weight: 700; white-space: nowrap; }
+  .tx-list button { padding: 4px 8px; font-size: .8rem; }
+  .empty-msg { color: var(--muted); justify-content: center; }
+  form .row { display: flex; gap: 8px; margin-bottom: 10px; }
+  form .row > * { flex: 1; }
+  label.f { display: flex; flex-direction: column; font-size: .8rem; color: var(--muted); gap: 4px; }
+  input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; width: 100%; color: var(--text); }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg input { display: none; }
+  .seg label { flex: 1; text-align: center; padding: 8px; cursor: pointer; }
+  .seg input#t-income:checked + label { background: var(--income); color: #fff; }
+  .seg input#t-expense:checked + label { background: var(--expense); color: #fff; }
+  .seg input#t-transfer:checked + label { background: var(--transfer); color: #fff; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px 2px; margin: 0 0 12px; }
+  legend { font-size: .85rem; font-weight: 700; padding: 0 4px; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #111827; color: #fff; padding: 10px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+  .toast.show { opacity: 1; }
+  @media (max-width: 980px) { .main { grid-template-columns: 1fr; } }
+  @media (max-width: 760px) {
+    .grid4 { grid-template-columns: repeat(2, 1fr); }
+    .assets { grid-template-columns: repeat(2, 1fr); }
+    .assets > button { grid-column: span 2; }
+    .day { min-height: 64px; padding: 3px; }
+    .amt { font-size: .64rem; text-align: left; }
+    .card .value { font-size: 1rem; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>💰 Smart Budget</h1>
+    <div class="month-nav">
+      <button id="prev" aria-label="이전 달">◀</button>
+      <h2 id="title"></h2>
+      <button id="next" aria-label="다음 달">▶</button>
+      <button id="today">오늘</button>
+    </div>
+  </header>
+
+  <section class="grid4">
+    <div class="card"><div class="label">전월 이월금</div><div class="value" id="s-carry">-</div></div>
+    <div class="card"><div class="label">당월 총수입</div><div class="value inc" id="s-income">-</div></div>
+    <div class="card"><div class="label">당월 총지출</div><div class="value exp" id="s-expense">-</div></div>
+    <div class="card final"><div class="label">최종 합계 (다음 달 이월 예정)</div><div class="value" id="s-final">-</div></div>
+  </section>
+
+  <section class="assets" id="assets"></section>
+
+  <div class="main">
+    <section class="calendar">
+      <div class="cal-head"><div>일</div><div>월</div><div>화</div><div>수</div><div>목</div><div>금</div><div>토</div></div>
+      <div class="cal-body" id="cal"></div>
+    </section>
+
+    <aside class="card panel">
+      <h3>📩 알림 자동입력 테스트</h3>
+      <div class="sub" style="margin:0 0 6px">결제 알림 문자를 붙여넣으면 결제수단·금액·소비처를 추출해 지출로 등록합니다. (스마트폰 자동화는 <code>POST /webhook/notification</code>)</div>
+      <textarea id="nt-text" placeholder="[현대카드] 승인 15,000원 스타벅스"></textarea>
+      <div class="samples" id="nt-samples">
+        <button>[현대카드] 승인 15,000원 스타벅스</button>
+        <button>[카카오뱅크] 출금 8,500원 GS25</button>
+        <button>[네이버페이] 12,000원 결제 쿠팡</button>
+        <button>[지역화폐] 10,000원 결제 김밥천국</button>
+        <button>[카카오뱅크] 입금 2,500,000원 급여</button>
+      </div>
+      <div class="actions">
+        <button id="nt-preview">분석만</button>
+        <button id="nt-save" class="primary">지출 등록</button>
+      </div>
+      <div class="result" id="nt-result"></div>
+      <ul class="log" id="nt-log"></ul>
+    </aside>
+  </div>
+</div>
+
+<!-- 날짜 상세 모달 -->
+<div class="modal-bg" id="day-modal">
+  <div class="modal">
+    <h3><span id="day-title"></span><button data-close>✕</button></h3>
+    <ul class="tx-list" id="tx-list"></ul>
+    <form id="tx-form">
+      <input type="hidden" id="tx-id" />
+      <div class="row">
+        <div class="seg">
+          <input type="radio" name="type" id="t-expense" value="expense" checked /><label for="t-expense">지출</label>
+          <input type="radio" name="type" id="t-income" value="income" /><label for="t-income">수입</label>
+          <input type="radio" name="type" id="t-transfer" value="transfer" /><label for="t-transfer">충전(이체)</label>
+        </div>
+      </div>
+      <div class="row">
+        <label class="f">날짜<input type="date" id="tx-date" required /></label>
+        <label class="f"><span id="asset-label">자산</span><select id="tx-asset" required></select></label>
+      </div>
+      <div class="row" id="to-row" hidden>
+        <label class="f">입금(충전) 자산<select id="tx-to-asset"></select></label>
+      </div>
+      <div class="row">
+        <label class="f">금액(원)<input type="text" inputmode="numeric" id="tx-amount" placeholder="0" required /></label>
+        <label class="f">분류<input type="text" id="tx-category" list="cats" placeholder="식비, 교통 등" maxlength="50" /></label>
+      </div>
+      <div class="row"><label class="f">메모(소비처)<input type="text" id="tx-memo" maxlength="200" /></label></div>
+      <div class="actions">
+        <button type="button" id="tx-cancel" hidden>수정 취소</button>
+        <button type="submit" class="primary" id="tx-submit">추가</button>
+      </div>
+    </form>
+    <datalist id="cats">
+      <option>식비</option><option>카페</option><option>교통</option><option>쇼핑</option><option>생활용품</option>
+      <option>통신</option><option>주거/공과금</option><option>문화/여가</option><option>의료</option><option>교육</option>
+      <option>월급</option><option>용돈</option><option>환급</option><option>충전</option><option>기타</option>
+    </datalist>
+  </div>
+</div>
+
+<!-- 설정 모달 -->
+<div class="modal-bg" id="set-modal">
+  <div class="modal">
+    <h3>설정<button data-close>✕</button></h3>
+    <form id="set-form">
+      <fieldset>
+        <legend>현대카드 (신용카드)</legend>
+        <p class="sub" style="margin-top:0">주기(기준일 ~ 다음 달 기준일 전날)마다 한도 게이지가 리셋됩니다. 한도 초과분은 현금 가용 잔액에서 바로 차감해 보여 주고, 결제일에 직전 주기 사용액 전체가 현금 실제 잔액에서 정산됩니다.</p>
+        <div class="row">
+          <label class="f">주기 한도(원)<input type="text" inputmode="numeric" id="set-limit" data-money required /></label>
+        </div>
+        <div class="row">
+          <label class="f">주기 기준일(1~28)<input type="number" id="set-cycle" min="1" max="28" required /></label>
+          <label class="f">카드값 결제일(1~28)<input type="number" id="set-pay" min="1" max="28" required /></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>자산 초기 잔액</legend>
+        <p class="sub" style="margin-top:0">가계부 시작 시점 잔액입니다. 현재 잔액 = 초기 잔액 + 수입 − 지출 ± 충전(이체)</p>
+        <div id="initial-fields"></div>
+      </fieldset>
+      <div class="actions"><button type="submit" class="primary">저장</button></div>
+    </form>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const won = (n) => (n < 0 ? "-" : "") + Math.abs(n).toLocaleString("ko-KR") + "원";
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const md = (s) => { const [, m, d] = s.split("-"); return `${+m}/${+d}`; };
+const parseNum = (s) => Number(String(s).replace(/[^\d-]/g, "")) || 0;
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const CARD = "현대카드";
+
+const now = new Date();
+let state = { year: now.getFullYear(), month: now.getMonth() + 1, assets: [], selected: null, capTxt: "80만 원", dayTx: {} };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  if (!res.ok) {
+    let msg = "요청 실패";
+    try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : (j.detail?.[0]?.msg || msg).replace(/^Value error, /, ""); } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2000); }
+
+// ---------- 자산 ----------
+async function loadAssets() {
+  const data = await api("/api/assets");
+  state.assets = data.assets;
+  const c = data.card.current, card = data.card;
+  state.capTxt = `${(c.limit / 10000).toLocaleString()}만 원`;
+  $("#assets").innerHTML = state.assets.map(a => {
+    if (a.name === CARD) {
+      const pct = Math.min(100, c.limit ? (Math.max(0, c.used) / c.limit) * 100 : 0);
+      const ns = card.next_settlement;
+      return `<div class="card"><div class="label">${a.name} · 이번 주기 남은 한도</div>
+        <div class="value">${won(c.remaining)}</div>
+        <div class="bar ${c.overflow ? "over" : ""}"><i style="width:${pct}%"></i></div>
+        <div class="sub">${md(c.start)}~${md(c.end)} 사용 ${c.used.toLocaleString()} / ${c.limit.toLocaleString()}원</div>
+        ${c.overflow ? `<div class="sub warn">현대카드 ${state.capTxt} 초과분 -${won(c.overflow)} 현금 반영됨</div>` : ""}
+        <div class="sub">미결제 카드값 ${won(card.unpaid)}${ns ? ` · ${md(ns.settle_date)} ${won(ns.settle_amount)} 결제 예정` : ""}</div></div>`;
+    }
+    if (a.name.startsWith("현금")) {
+      return `<div class="card"><div class="label">${a.name} · 가용 잔액</div>
+        <div class="value ${a.available < 0 ? "exp" : ""}">${won(a.available)}</div>
+        <div class="sub">실제 잔액 ${won(a.balance)}</div>
+        ${card.pending_overflow ? `<div class="sub warn">현대카드 초과분 -${won(card.pending_overflow)} 선반영</div>` : ""}</div>`;
+    }
+    return `<div class="card"><div class="label">${a.name}</div>
+      <div class="value ${a.balance < 0 ? "exp" : ""}">${won(a.balance)}</div></div>`;
+  }).join("") + `<button id="open-settings">⚙ 설정</button>`;
+  $("#open-settings").onclick = openSettings;
+}
+
+function fillAssetSelects() {
+  const isT = document.querySelector("input[name=type]:checked").value === "transfer";
+  const list = isT ? state.assets.filter(a => a.name !== CARD) : state.assets;  // 카드는 결제일 자동 정산 → 이체 불가
+  const opts = list.map(a => `<option value="${a.id}">${a.name}</option>`).join("");
+  for (const id of ["#tx-asset", "#tx-to-asset"]) {
+    const el = $(id), keep = el.value; el.innerHTML = opts;
+    if (list.some(a => String(a.id) === keep)) el.value = keep;
+  }
+  $("#to-row").hidden = !isT;
+  $("#asset-label").textContent = isT ? "출금 자산" : "자산";
+  if (isT && $("#tx-to-asset").value === $("#tx-asset").value) {
+    const other = list.find(a => String(a.id) !== $("#tx-asset").value);
+    if (other) $("#tx-to-asset").value = other.id;
+  }
+}
+
+// ---------- 달력 ----------
+async function loadMonth() {
+  const { year, month } = state;
+  $("#title").textContent = `${year}년 ${month}월`;
+  const s = await api(`/api/summary?year=${year}&month=${month}`);
+  $("#s-carry").textContent = won(s.carryover);
+  $("#s-income").textContent = "+" + won(s.income);
+  $("#s-expense").textContent = "-" + won(s.expense);
+  $("#s-final").textContent = won(s.final);
+
+  const first = new Date(year, month - 1, 1).getDay();
+  const today = ymd(new Date());
+  let html = "";
+  for (let i = 0; i < first; i++) html += `<div class="day empty"></div>`;
+  for (let d = 1; d <= s.days_in_month; d++) {
+    const key = `${year}-${pad(month)}-${pad(d)}`;
+    const dow = (first + d - 1) % 7;
+    const info = s.daily[key];
+    html += `<div class="day ${dow === 0 ? "sun" : dow === 6 ? "sat" : ""} ${key === today ? "today" : ""}" data-date="${key}">
+      <span class="num">${d}</span>
+      ${info?.income ? `<span class="amt inc">+${info.income.toLocaleString()}</span>` : ""}
+      ${info?.expense ? `<span class="amt exp">-${info.expense.toLocaleString()}</span>` : ""}
+      ${info?.transfer ? `<span class="amt trf">⇄${info.transfer.toLocaleString()}</span>` : ""}
+      ${info?.settle ? `<span class="amt trf" title="현대카드 대금 정산">💳${info.settle.toLocaleString()}</span>` : ""}
+    </div>`;
+  }
+  $("#cal").innerHTML = html;
+}
+
+async function refresh() {
+  await Promise.all([loadAssets(), loadMonth(), loadLog()]);
+  if (state.selected) await loadDay();
+}
+
+// ---------- 날짜 상세 ----------
+async function loadDay() {
+  const list = await api(`/api/transactions?date=${state.selected}`);
+  state.dayTx = Object.fromEntries(list.filter(t => t.id).map(t => [t.id, t]));
+  const [y, m, d] = state.selected.split("-").map(Number);
+  $("#day-title").textContent = `${m}월 ${d}일 (${"일월화수목금토"[new Date(y, m - 1, d).getDay()]})`;
+  $("#tx-list").innerHTML = list.length ? list.map(t => {
+    const isT = t.type === "transfer";
+    const title = t.category || (isT ? "충전(이체)" : t.type === "income" ? "수입" : "지출");
+    const where = isT ? `${esc(t.asset_name)} → ${esc(t.to_asset_name)}` : esc(t.asset_name);
+    const cls = isT ? "trf" : t.type === "income" ? "inc" : "exp";
+    const sign = isT ? "⇄" : t.type === "income" ? "+" : "-";
+    const badge = t.virtual ? '<span class="badge auto">자동 정산</span>' : t.source === "notification" ? '<span class="badge">알림</span>' : "";
+    const ov = t.card_overflow ? `<small class="exp">↳ 현대카드 ${state.capTxt} 초과분 -${won(t.card_overflow)} 현금 반영</small>` : "";
+    const btns = t.virtual ? "" : `<button data-edit="${t.id}">수정</button><button class="danger" data-del="${t.id}">삭제</button>`;
+    return `<li><div class="info"><b>${esc(title)}</b>${badge}
+        <small>${where}${t.memo ? " · " + esc(t.memo) : ""}</small>${ov}</div>
+      <span class="money ${cls}">${sign}${won(t.amount)}</span>${btns}</li>`;
+  }).join("") : `<li class="empty-msg">내역이 없습니다.</li>`;
+}
+
+function setType(type) { $(`#t-${type}`).checked = true; fillAssetSelects(); }
+
+function resetForm() {
+  $("#tx-id").value = ""; $("#tx-amount").value = ""; $("#tx-category").value = ""; $("#tx-memo").value = "";
+  $("#tx-date").value = state.selected;
+  $("#tx-submit").textContent = "추가"; $("#tx-cancel").hidden = true;
+  setType("expense");
+}
+
+function openDay(date) { state.selected = date; resetForm(); loadDay().catch(e => toast(e.message)); $("#day-modal").classList.add("open"); }
+
+$("#cal").addEventListener("click", (e) => { const el = e.target.closest(".day[data-date]"); if (el) openDay(el.dataset.date); });
+
+document.querySelectorAll("input[name=type]").forEach(r => r.addEventListener("change", () => {
+  fillAssetSelects();
+  if (r.value === "transfer" && r.checked) {  // 기본: 현금(카카오뱅크) → 네이버페이
+    const cash = state.assets.find(a => a.name.startsWith("현금")), npay = state.assets.find(a => a.name === "네이버페이");
+    if (cash) $("#tx-asset").value = cash.id;
+    if (npay) $("#tx-to-asset").value = npay.id;
+    if (!$("#tx-category").value) $("#tx-category").value = "충전";
+  }
+}));
+$("#tx-asset").addEventListener("change", fillAssetSelects);
+
+$("#tx-list").addEventListener("click", async (e) => {
+  const edit = e.target.closest("[data-edit]"), del = e.target.closest("[data-del]");
+  if (edit) {
+    const t = state.dayTx[edit.dataset.edit];
+    setType(t.type);
+    $("#tx-id").value = t.id; $("#tx-date").value = t.date; $("#tx-asset").value = t.asset_id;
+    if (t.to_asset_id) $("#tx-to-asset").value = t.to_asset_id;
+    $("#tx-amount").value = t.amount.toLocaleString(); $("#tx-category").value = t.category; $("#tx-memo").value = t.memo;
+    $("#tx-submit").textContent = "수정 저장"; $("#tx-cancel").hidden = false; $("#tx-amount").focus();
+  } else if (del && confirm("이 내역을 삭제할까요?")) {
+    try { await api(`/api/transactions/${del.dataset.del}`, { method: "DELETE" }); toast("삭제했습니다"); await refresh(); }
+    catch (err) { toast(err.message); }
+  }
+});
+
+$("#tx-amount").addEventListener("input", (e) => { const n = Math.abs(parseNum(e.target.value)); e.target.value = n ? n.toLocaleString() : ""; });
+$("#tx-cancel").onclick = resetForm;
+
+$("#tx-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = $("#tx-id").value;
+  const type = document.querySelector("input[name=type]:checked").value;
+  const body = {
+    date: $("#tx-date").value, type, asset_id: Number($("#tx-asset").value),
+    to_asset_id: type === "transfer" ? Number($("#tx-to-asset").value) : null,
+    amount: Math.abs(parseNum($("#tx-amount").value)), category: $("#tx-category").value, memo: $("#tx-memo").value,
+  };
+  if (!body.amount) return toast("금액을 입력하세요");
+  if (type === "transfer" && body.to_asset_id === body.asset_id) return toast("출금·입금 자산이 같습니다");
+  try {
+    await api(id ? `/api/transactions/${id}` : "/api/transactions", { method: id ? "PUT" : "POST", body: JSON.stringify(body) });
+    toast(id ? "수정했습니다" : "추가했습니다");
+    resetForm(); await refresh();
+  } catch (err) { toast(err.message); }
+});
+
+// ---------- 알림 자동입력 테스트 ----------
+const ST = { created: ["등록", "inc"], ignored: ["무시", "exp"], duplicate: ["중복", "exp"], preview: ["분석", "trf"] };
+
+async function loadLog() {
+  const rows = await api("/api/notifications?limit=8");
+  $("#nt-log").innerHTML = rows.map(r => `<li><span class="st ${ST[r.status]?.[1] || ""}">${ST[r.status]?.[0] || r.status}</span>
+    ${r.status === "created" ? `${esc(r.asset_name || "")} ${r.amount ? won(r.amount) : ""} · ${esc(r.category || "")}` : esc(r.reason)}
+    <span class="txt">${esc(r.received_at.slice(5, 16))} ${esc(r.text)}</span></li>`).join("");
+}
+
+async function sendNotification(save) {
+  const text = $("#nt-text").value.trim();
+  if (!text) return toast("알림 문자를 입력하세요");
+  const box = $("#nt-result");
+  try {
+    const r = await api(`/api/notifications/test?save=${save}`, { method: "POST", body: JSON.stringify({ text }) });
+    const p = r.parsed, ok = p.ok && r.status !== "duplicate";
+    box.className = `result show ${ok ? "ok" : "bad"}`;
+    box.innerHTML = `<b>${{ created: "✅ 지출로 등록했습니다", preview: "🔍 분석 결과 (저장 안 함)", ignored: "⛔ 자동 처리하지 않음", duplicate: "⚠ 중복 알림으로 무시" }[r.status]}</b>
+      ${p.ok ? `<dl><dt>구분</dt><dd>${p.type === "transfer" ? "충전(이체)" : "지출"}</dd>
+        <dt>결제수단</dt><dd>${esc(p.asset)}${p.to_asset ? " → " + esc(p.to_asset) : ""}</dd>
+        <dt>금액</dt><dd>${won(p.amount)}</dd><dt>소비처</dt><dd>${esc(p.merchant)}</dd>
+        <dt>분류</dt><dd>${esc(p.category)}</dd><dt>날짜</dt><dd>${esc(p.date)}</dd></dl>` : `<div class="sub">${esc(p.reason)}</div>`}`;
+    if (save) await refresh();
+  } catch (err) { toast(err.message); }
+}
+$("#nt-preview").onclick = () => sendNotification(false);
+$("#nt-save").onclick = () => sendNotification(true);
+$("#nt-samples").addEventListener("click", (e) => { if (e.target.tagName === "BUTTON") { $("#nt-text").value = e.target.textContent; sendNotification(false); } });
+
+// ---------- 설정 ----------
+async function openSettings() {
+  try {
+    const s = await api("/api/settings");
+    $("#set-limit").value = s.card_limit.toLocaleString();
+    $("#set-cycle").value = s.card_cycle_day;
+    $("#set-pay").value = s.card_pay_day;
+  } catch (err) { return toast(err.message); }
+  $("#initial-fields").innerHTML = state.assets.filter(a => a.name !== CARD).map(a => `
+    <div class="row"><label class="f">${a.name}
+      <input type="text" inputmode="numeric" data-asset="${a.id}" value="${a.initial_balance.toLocaleString()}" /></label></div>`).join("");
+  $("#set-modal").classList.add("open");
+}
+$("#set-form").addEventListener("input", (e) => {
+  const t = e.target;
+  if (!t.dataset.asset && t.dataset.money === undefined) return;
+  const neg = t.dataset.asset && t.value.trim().startsWith("-"); const n = Math.abs(parseNum(t.value));
+  t.value = (neg ? "-" : "") + (n ? n.toLocaleString() : "");
+});
+$("#set-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await api("/api/settings", { method: "PUT", body: JSON.stringify({
+      card_limit: parseNum($("#set-limit").value), card_cycle_day: Number($("#set-cycle").value), card_pay_day: Number($("#set-pay").value) }) });
+    await Promise.all([...document.querySelectorAll("[data-asset]")].map(inp =>
+      api(`/api/assets/${inp.dataset.asset}`, { method: "PUT", body: JSON.stringify({ initial_balance: parseNum(inp.value) }) })));
+    $("#set-modal").classList.remove("open"); toast("설정을 저장했습니다"); await refresh();
+  } catch (err) { toast(err.message); }
+});
+
+// ---------- 공통 ----------
+document.querySelectorAll(".modal-bg").forEach(bg => bg.addEventListener("click", (e) => {
+  if (e.target === bg || e.target.closest("[data-close]")) { bg.classList.remove("open"); if (bg.id === "day-modal") state.selected = null; }
+}));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll(".modal-bg.open").forEach(m => m.click()); });
+function shift(delta) { let m = state.month + delta, y = state.year; if (m < 1) { m = 12; y--; } if (m > 12) { m = 1; y++; } state.year = y; state.month = m; loadMonth(); }
+$("#prev").onclick = () => shift(-1);
+$("#next").onclick = () => shift(1);
+$("#today").onclick = () => { const n = new Date(); state.year = n.getFullYear(); state.month = n.getMonth() + 1; loadMonth(); };
+
+refresh().catch(err => toast(err.message));
+</script>
+</body>
+</html>

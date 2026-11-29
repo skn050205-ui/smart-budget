@@ -1,0 +1,17 @@
+# Render Blueprint - 무료 플랜(Web Service Free) + 외부 Supabase PostgreSQL
+# 저장소 루트를 smart-budget 폴더로 두고 Render → New → Blueprint 로 배포
+services:
+  - type: web
+    name: smart-budget
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DATABASE_URL
+        sync: false          # Supabase Pooler 연결 주소(Render 대시보드에서 입력)
+      - key: WEBHOOK_TOKEN
+        generateValue: true  # 스마트폰 알림 웹훅 인증용 랜덤 토큰 자동 생성
