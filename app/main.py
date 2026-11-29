@@ -119,27 +119,19 @@ def _settlement_rows(state: dict, ids: dict[str, int], start: str, end: str) -> 
 
 
 # ---------- 자산 ----------
-@app.get("/api/assets")
-def list_assets():
-    """
-    기본 잔액   = 초기 잔액 + 수입 - 지출 - 이체출금 + 이체입금
-    현금 실제   = 기본 잔액 - 결제일이 지난 주기의 카드 대금(정산액)
-    현금 가용   = 현금 실제 - 아직 정산 전인 주기의 80만 원 초과분 (선반영)
-    현대카드    = 기본 잔액 + 정산액  → 음수 = 아직 결제 안 된 카드 대금
-    """
-    with get_conn() as conn:
-        rows = [dict(r) for r in conn.execute(
-            """
-            SELECT a.id, a.name, a.initial_balance,
-                   a.initial_balance
-                   + COALESCE((SELECT SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END)
-                               FROM transactions t WHERE t.asset_id = a.id), 0)
-                   + COALESCE((SELECT SUM(t.amount) FROM transactions t
-                               WHERE t.type = 'transfer' AND t.to_asset_id = a.id), 0) AS balance
-            FROM assets a ORDER BY a.sort_order, a.id
-            """
-        ).fetchall()]
-        st = budget.card_state(conn)
+def _get_assets(conn, st: dict | None = None) -> dict:
+    rows = [dict(r) for r in conn.execute(
+        """
+        SELECT a.id, a.name, a.initial_balance,
+               a.initial_balance
+               + COALESCE((SELECT SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE -t.amount END)
+                           FROM transactions t WHERE t.asset_id = a.id), 0)
+               + COALESCE((SELECT SUM(t.amount) FROM transactions t
+                           WHERE t.type = 'transfer' AND t.to_asset_id = a.id), 0) AS balance
+        FROM assets a ORDER BY a.sort_order, a.id
+        """
+    ).fetchall()]
+    st = st or budget.card_state(conn)
     for r in rows:
         r["initial_balance"] = int(r["initial_balance"])
         r["balance"] = int(r["balance"])
@@ -158,6 +150,18 @@ def list_assets():
             "settings": st["settings"],
         },
     }
+
+
+@app.get("/api/assets")
+def list_assets():
+    """
+    기본 잔액   = 초기 잔액 + 수입 - 지출 - 이체출금 + 이체입금
+    현금 실제   = 기본 잔액 - 결제일이 지난 주기의 카드 대금(정산액)
+    현금 가용   = 현금 실제 - 아직 정산 전인 주기의 80만 원 초과분 (선반영)
+    현대카드    = 기본 잔액 + 정산액  → 음수 = 아직 결제 안 된 카드 대금
+    """
+    with get_conn() as conn:
+        return _get_assets(conn)
 
 
 @app.put("/api/assets/{asset_id}")
@@ -184,8 +188,14 @@ def update_settings(body: SettingsIn):
 
 
 # ---------- 거래 ----------
-@app.get("/api/transactions")
-def list_transactions(date: str | None = None, year: int | None = None, month: int | None = Query(None, ge=1, le=12)):
+def _get_transactions(
+    conn,
+    date: str | None = None,
+    year: int | None = None,
+    month: int | None = None,
+    st: dict | None = None,
+    ids: dict[str, int] | None = None,
+) -> list[dict]:
     sql = """SELECT t.*, a.name AS asset_name, b.name AS to_asset_name
              FROM transactions t
              JOIN assets a ON a.id = t.asset_id
@@ -200,14 +210,19 @@ def list_transactions(date: str | None = None, year: int | None = None, month: i
         params = month_range(year, month)
         lo, hi = params[0], f"{year:04d}-{month:02d}-31"
     sql += " ORDER BY t.date, t.id"
-    with get_conn() as conn:
-        rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
-        st = budget.card_state(conn)
-        ids = _asset_ids(conn)
+    rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    st = st or budget.card_state(conn)
+    ids = ids or _asset_ids(conn)
     for r in rows:
         r["card_overflow"] = st["tx_overflow"].get(r["id"], 0)
         r["virtual"] = False
     return sorted(rows + _settlement_rows(st, ids, lo, hi), key=lambda r: (r["date"], r["id"] or 0))
+
+
+@app.get("/api/transactions")
+def list_transactions(date: str | None = None, year: int | None = None, month: int | None = Query(None, ge=1, le=12)):
+    with get_conn() as conn:
+        return _get_transactions(conn, date=date, year=year, month=month)
 
 
 @app.post("/api/transactions", status_code=201)
@@ -296,44 +311,40 @@ def test_notification(body: NotificationIn, save: bool = False):
     return _process_notification(body.text, save=save)
 
 
-@app.get("/api/notifications")
-def recent_notifications(limit: int = Query(10, ge=1, le=100)):
-    with get_conn() as conn:
-        rows = conn.execute(
-            """SELECT n.*, t.amount, t.category, t.memo AS merchant, a.name AS asset_name
-               FROM notifications n LEFT JOIN transactions t ON t.id = n.tx_id
-               LEFT JOIN assets a ON a.id = t.asset_id ORDER BY n.id DESC LIMIT ?""",
-            (limit,),
-        ).fetchall()
+def _get_notifications(conn, limit: int = 10) -> list[dict]:
+    rows = conn.execute(
+        """SELECT n.*, t.amount, t.category, t.memo AS merchant, a.name AS asset_name
+           FROM notifications n LEFT JOIN transactions t ON t.id = n.tx_id
+           LEFT JOIN assets a ON a.id = t.asset_id ORDER BY n.id DESC LIMIT ?""",
+        (limit,),
+    ).fetchall()
     return [dict(r) for r in rows]
 
 
-# ---------- 월 요약 (자동 이월) ----------
-@app.get("/api/summary")
-def month_summary(year: int = Query(ge=1900, le=9999), month: int = Query(ge=1, le=12)):
-    """
-    전월 이월금 = 모든 자산 초기 잔액 합 + (해당 월 1일 이전 전체 수입 - 전체 지출)
-    최종 합계   = 전월 이월금 + 당월 수입 - 당월 지출  (= 다음 달 이월금)
-    - 현대카드 지출은 사용일에 총지출로 1회만 반영 (미결제 카드 대금은 부채로 순자산에서 차감된 상태)
-    - 25일 카드 대금 정산·충전(이체)은 자산 간 이동이라 수입/지출 합계에서 제외
-    """
-    start, end = month_range(year, month)
+@app.get("/api/notifications")
+def recent_notifications(limit: int = Query(10, ge=1, le=100)):
     with get_conn() as conn:
-        initial = int(conn.execute("SELECT COALESCE(SUM(initial_balance),0) AS s FROM assets").fetchone()["s"])
-        before = int(conn.execute(
-            """SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END),0) AS s
-               FROM transactions WHERE date < ? AND type IN ('income','expense')""",
-            (start,),
-        ).fetchone()["s"])
-        days = conn.execute(
-            """SELECT date,
-                      COALESCE(SUM(CASE WHEN type='income' THEN amount END),0) AS income,
-                      COALESCE(SUM(CASE WHEN type='expense' THEN amount END),0) AS expense,
-                      COALESCE(SUM(CASE WHEN type='transfer' THEN amount END),0) AS transfer
-               FROM transactions WHERE date >= ? AND date < ? GROUP BY date""",
-            (start, end),
-        ).fetchall()
-        st = budget.card_state(conn)
+        return _get_notifications(conn, limit=limit)
+
+
+# ---------- 월 요약 (자동 이월) ----------
+def _get_summary(conn, year: int, month: int, st: dict | None = None) -> dict:
+    start, end = month_range(year, month)
+    initial = int(conn.execute("SELECT COALESCE(SUM(initial_balance),0) AS s FROM assets").fetchone()["s"])
+    before = int(conn.execute(
+        """SELECT COALESCE(SUM(CASE WHEN type='income' THEN amount ELSE -amount END),0) AS s
+           FROM transactions WHERE date < ? AND type IN ('income','expense')""",
+        (start,),
+    ).fetchone()["s"])
+    days = conn.execute(
+        """SELECT date,
+                  COALESCE(SUM(CASE WHEN type='income' THEN amount END),0) AS income,
+                  COALESCE(SUM(CASE WHEN type='expense' THEN amount END),0) AS expense,
+                  COALESCE(SUM(CASE WHEN type='transfer' THEN amount END),0) AS transfer
+           FROM transactions WHERE date >= ? AND date < ? GROUP BY date""",
+        (start, end),
+    ).fetchall()
+    st = st or budget.card_state(conn)
 
     daily = {
         d["date"]: {
@@ -361,6 +372,40 @@ def month_summary(year: int = Query(ge=1900, le=9999), month: int = Query(ge=1, 
         "final": carryover + income - expense,
         "daily": daily,
     }
+
+
+@app.get("/api/summary")
+def month_summary(year: int = Query(ge=1900, le=9999), month: int = Query(ge=1, le=12)):
+    """
+    전월 이월금 = 모든 자산 초기 잔액 합 + (해당 월 1일 이전 전체 수입 - 전체 지출)
+    최종 합계   = 전월 이월금 + 당월 수입 - 당월 지출  (= 다음 달 이월금)
+    - 현대카드 지출은 사용일에 총지출로 1회만 반영 (미결제 카드 대금은 부채로 순자산에서 차감된 상태)
+    - 25일 카드 대금 정산·충전(이체)은 자산 간 이동이라 수입/지출 합계에서 제외
+    """
+    with get_conn() as conn:
+        return _get_summary(conn, year, month)
+
+
+# ---------- 통합 부트스트랩 (단일 DB 커넥션 · 왕복 최소화) ----------
+@app.get("/api/bootstrap")
+def bootstrap(
+    year: int = Query(ge=1900, le=9999),
+    month: int = Query(ge=1, le=12),
+    include_meta: bool = True,
+):
+    """한 번의 요청·단일 DB 커넥션으로 월 요약, 월 전체 내역, 자산·설정·알림을 반환."""
+    with get_conn() as conn:
+        st = budget.card_state(conn)
+        ids = _asset_ids(conn)
+        res = {
+            "summary": _get_summary(conn, year, month, st=st),
+            "transactions": _get_transactions(conn, year=year, month=month, st=st, ids=ids),
+        }
+        if include_meta:
+            res["assets"] = _get_assets(conn, st=st)
+            res["settings"] = st["settings"]
+            res["notifications"] = _get_notifications(conn, limit=8)
+    return res
 
 
 @app.get("/healthz")
