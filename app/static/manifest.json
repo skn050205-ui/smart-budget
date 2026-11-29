@@ -1,0 +1,19 @@
+{
+  "name": "Smart Budget 가계부",
+  "short_name": "Smart Budget",
+  "description": "현대카드 한도 관리 및 실시간 결제 알림 자동 가계부",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1630",
+  "theme_color": "#0b1630",
+  "icons": [
+    {
+      "src": "/static/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
