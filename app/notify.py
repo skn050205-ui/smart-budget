@@ -6,9 +6,16 @@ from .database import CARD_NAME, CASH_NAME
 
 NPAY_NAME, LOCAL_NAME = "네이버페이", "지역화폐"
 
-# 결제수단 인식 패턴 (대소문자 무시)
+# 현대카드 실제 SMS는 "[Web발신] 현대 ZERO 승인", "현대 M BOOST 승인" 등 '카드' 글자 없이 상품명만 오는 경우가 많음
+HYUNDAI_HEADER_RE = (
+    r"(?<![가-힣A-Za-z0-9])현대(?:\s*카드)?[A-Za-z0-9]*"
+    r"(?:\s+(?!백화점|오일|자동차|해상|홈쇼핑|모비스|건설|중공업|엘리베이터|리바트|면세점|그린|식품|약품|산업)[^\s\x00]{1,20}){0,4}"
+    r"\s+(?:(?:해외|국내|체크|신용|일시불)\s*)?(?:승인|결제|취소|출금)"
+)
+
+# 결제수단 인식 패턴 (대소문자 무시, 긴 패턴 우선)
 ASSET_PATTERNS: list[tuple[str, str]] = [
-    (CARD_NAME, r"현대\s*카드|hyundai\s*card"),
+    (CARD_NAME, rf"{HYUNDAI_HEADER_RE}|현대\s*카드|hyundai\s*card"),
     (CASH_NAME, r"카카오\s*뱅크|카뱅|kakao\s*bank"),
     (NPAY_NAME, r"네이버\s*페이|naver\s*pay|n\s*pay"),
     (LOCAL_NAME, r"지역\s*화폐|지역\s*사랑\s*상품권|지역\s*상품권|온누리|chak"),
@@ -42,11 +49,10 @@ CATEGORY_RULES: list[tuple[str, list[str]]] = [
 
 
 def detect_asset(text: str) -> str | None:
-    """대괄호 태그([현대카드]) 우선, 없으면 본문에서 가장 먼저 나오는 결제수단."""
-    tag = re.match(r"\s*[\[【(]([^\]】)]+)[\]】)]", text)
-    if tag:
+    """앞쪽 대괄호 태그([Web발신][현대카드]) 우선, 없으면 본문에서 가장 먼저 나오는 결제수단."""
+    for tag in re.findall(r"[\[【(]([^\]】)]+)[\]】)]", text[:40]):
         for name, pat in ASSET_PATTERNS:
-            if re.search(pat, tag.group(1), re.I):
+            if re.search(pat, tag, re.I):
                 return name
     best = None
     for name, pat in ASSET_PATTERNS:
@@ -64,15 +70,17 @@ def classify(merchant: str) -> str:
     return "기타"
 
 
-def _extract_merchant(text: str, amount_span: tuple[int, int]) -> str:
-    s = text[: amount_span[0]] + " " + text[amount_span[1]:]
-    s = re.sub(r"^\s*[\[【(][^\]】)]+[\]】)]", " ", s)            # 맨 앞 [결제수단] 태그
+def _extract_merchant(text: str, amount_span: tuple[int, int], asset: str) -> str:
+    s = text[: amount_span[0]] + " \x00 " + text[amount_span[1]:]
+    s = re.sub(r"^(?:\s*[\[【(][^\]】)]+[\]】)])+", " ", s)         # 맨 앞 [Web발신][결제수단] 태그
+    asset_pat = dict(ASSET_PATTERNS).get(asset)
+    if asset_pat:
+        s = re.sub(asset_pat, " ", s, flags=re.I)                   # '현대 ZERO 승인' 등 결제수단 헤더 먼저 제거
+    s = s.replace("\x00", " ")
     s = re.sub(r"\d{1,2}/\d{1,2}|\d{1,2}:\d{2}(:\d{2})?", " ", s)  # 날짜·시각
     s = re.sub(r"\S*\*\S*", " ", s)                                 # 마스킹 이름/카드번호(홍*동, 1234****)
     s = re.sub(r"\(\d{3,4}\)", " ", s)                              # (1234) 카드 끝자리
     s = re.sub(r"승인|출금|결제|일시불|할부\s*\d*\s*(개월)?|체크|신용|국내|해외|완료|되었습니다|됐습니다|하였습니다", " ", s)
-    for _, pat in ASSET_PATTERNS:
-        s = re.sub(pat, " ", s, flags=re.I)
     s = re.sub(r"[\[\]【】()|·,:;!\-]+", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s[:50] or "알 수 없음"
@@ -110,12 +118,12 @@ def parse(text: str, today: date) -> dict:
     if amount <= 0:
         return fail("결제 금액이 0원입니다.")
 
-    merchant = _extract_merchant(body, m.span())
+    merchant = _extract_merchant(body, m.span(), asset)
     result = {"ok": True, "reason": "", "asset": asset, "to_asset": None, "amount": amount,
               "merchant": merchant, "date": _extract_date(t, today).isoformat()}
 
     # 충전(이체) 판별: 카카오뱅크 출금처가 네이버페이/지역화폐면 지출이 아니라 충전
-    rest = re.sub(r"^\s*[\[【(][^\]】)]+[\]】)]", " ", body)
+    rest = re.sub(r"^(?:\s*[\[【(][^\]】)]+[\]】)])+", " ", body)
     if asset == CASH_NAME:
         for name in (NPAY_NAME, LOCAL_NAME):
             if re.search(dict(ASSET_PATTERNS)[name], rest, re.I):
