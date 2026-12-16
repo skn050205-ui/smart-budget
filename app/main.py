@@ -387,24 +387,52 @@ def month_summary(year: int = Query(ge=1900, le=9999), month: int = Query(ge=1, 
 
 
 # ---------- 통합 부트스트랩 (단일 DB 커넥션 · 왕복 최소화) ----------
+def _parse_ym(token: str) -> tuple[int, int] | None:
+    parts = token.strip().split("-")
+    if len(parts) != 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+        return None
+    y, m = int(parts[0]), int(parts[1])
+    if 1900 <= y <= 9999 and 1 <= m <= 12:
+        return y, m
+    return None
+
+
 @app.get("/api/bootstrap")
 def bootstrap(
     year: int = Query(ge=1900, le=9999),
     month: int = Query(ge=1, le=12),
     include_meta: bool = True,
+    prefetch_months: str | None = None,
 ):
-    """한 번의 요청·단일 DB 커넥션으로 월 요약, 월 전체 내역, 자산·설정·알림을 반환."""
+    """한 번의 요청·단일 DB 커넥션으로 월 요약, 월 전체 내역, 추가 프리페치 월, 자산·설정·알림을 반환."""
     with get_conn() as conn:
         st = budget.card_state(conn)
         ids = _asset_ids(conn)
-        res = {
+        res: dict = {
             "summary": _get_summary(conn, year, month, st=st),
             "transactions": _get_transactions(conn, year=year, month=month, st=st, ids=ids),
         }
+        if prefetch_months:
+            cur_key = f"{year:04d}-{month:02d}"
+            prefetched: dict[str, dict] = {}
+            for raw in prefetch_months.split(",")[:6]:
+                parsed = _parse_ym(raw)
+                if not parsed:
+                    continue
+                py, pm = parsed
+                pkey = f"{py:04d}-{pm:02d}"
+                if pkey == cur_key or pkey in prefetched:
+                    continue
+                prefetched[pkey] = {
+                    "summary": _get_summary(conn, py, pm, st=st),
+                    "transactions": _get_transactions(conn, year=py, month=pm, st=st, ids=ids),
+                }
+            res["prefetched"] = prefetched
         if include_meta:
             res["assets"] = _get_assets(conn, st=st)
             res["settings"] = st["settings"]
             res["notifications"] = _get_notifications(conn, limit=8)
+            res["db"] = "postgresql" if is_postgres() else "sqlite"
     return res
 
 
