@@ -317,14 +317,14 @@
 
     <aside class="card panel">
       <h3>📩 알림 자동입력 테스트</h3>
-      <div class="sub" style="margin:0 0 8px">결제 알림 문자를 붙여넣으면 결제수단·금액·소비처를 추출해 지출로 등록합니다. (<code>POST /webhook/notification</code>)</div>
-      <textarea id="nt-text" placeholder="[현대카드] 승인 15,000원 스타벅스"></textarea>
+      <div class="sub" style="margin:0 0 8px"><b>현대카드 지출 알림만</b> 자동 등록합니다. 카카오뱅크·네이버페이·지역화폐 알림은 무시됩니다. (<code>POST /webhook/notification</code>)</div>
+      <textarea id="nt-text" placeholder="[Web발신] 현대 ZERO 승인 ..."></textarea>
       <div class="samples" id="nt-samples">
+        <button type="button">[Web발신] 현대 ZERO 승인 홍*동 11,700원 일시불 12/15 22:11 쿠팡 누적1,808,884원</button>
         <button type="button">[현대카드] 승인 15,000원 스타벅스</button>
         <button type="button">[카카오뱅크] 출금 8,500원 GS25</button>
+        <button type="button">[카카오뱅크] 출금 800,000원 현대카드</button>
         <button type="button">[네이버페이] 12,000원 결제 쿠팡</button>
-        <button type="button">[지역화폐] 10,000원 결제 김밥천국</button>
-        <button type="button">[카카오뱅크] 입금 2,500,000원 급여</button>
       </div>
       <div class="actions">
         <button type="button" id="nt-preview">분석만</button>

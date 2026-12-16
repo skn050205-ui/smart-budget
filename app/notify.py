@@ -1,4 +1,7 @@
-"""스마트폰 결제 알림 원문 → [결제수단, 금액, 소비처, 카테고리] 추출."""
+"""스마트폰 결제 알림 원문 → 현대카드 지출 [금액, 소비처, 카테고리, 날짜] 추출.
+
+카카오뱅크·네이버페이·지역화폐 알림은 수동 관리 대상으로 자동 입력하지 않는다.
+"""
 import re
 from datetime import date
 
@@ -13,7 +16,7 @@ HYUNDAI_HEADER_RE = (
     r"\s+(?:(?:해외|국내|체크|신용|일시불)\s*)?(?:승인|결제|취소|출금)"
 )
 
-# 결제수단 인식 패턴 (대소문자 무시, 긴 패턴 우선)
+# 결제수단 인식 패턴 (카카오뱅크 대금 출금 등이 현대카드로 오인되지 않도록 타 수단도 먼저 판별 후 제외)
 ASSET_PATTERNS: list[tuple[str, str]] = [
     (CARD_NAME, rf"{HYUNDAI_HEADER_RE}|현대\s*카드|hyundai\s*card"),
     (CASH_NAME, r"카카오\s*뱅크|카뱅|kakao\s*bank"),
@@ -23,7 +26,6 @@ ASSET_PATTERNS: list[tuple[str, str]] = [
 
 SPEND_RE = re.compile(r"승인|출금|결제")
 REJECT_RE = re.compile(r"취소|환불|입금|거절|실패|반품|정정")
-CHARGE_RE = re.compile(r"충전")
 AMOUNT_RE = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+)\s*원")
 # 결제 금액이 아닌 금액(누적·잔액 등)은 먼저 제거
 NOISE_AMOUNT_RE = re.compile(r"(누적|잔액|한도|이용\s*가능|가용)\s*:?\s*-?[\d,]+\s*원")
@@ -108,7 +110,9 @@ def parse(text: str, today: date) -> dict:
         return fail("승인·출금·결제 키워드가 없어 지출 알림이 아닌 것으로 판단했습니다.")
     asset = detect_asset(t)
     if not asset:
-        return fail("결제수단(현대카드/카카오뱅크/네이버페이/지역화폐)을 인식하지 못했습니다.")
+        return fail("현대카드 결제 알림이 아니어서 자동 처리하지 않습니다.")
+    if asset != CARD_NAME:
+        return fail(f"{asset} 알림은 수동 관리 대상으로 자동 처리하지 않습니다.")
 
     body = NOISE_AMOUNT_RE.sub(" ", t)
     m = AMOUNT_RE.search(body)
@@ -119,16 +123,14 @@ def parse(text: str, today: date) -> dict:
         return fail("결제 금액이 0원입니다.")
 
     merchant = _extract_merchant(body, m.span(), asset)
-    result = {"ok": True, "reason": "", "asset": asset, "to_asset": None, "amount": amount,
-              "merchant": merchant, "date": _extract_date(t, today).isoformat()}
-
-    # 충전(이체) 판별: 카카오뱅크 출금처가 네이버페이/지역화폐면 지출이 아니라 충전
-    rest = re.sub(r"^(?:\s*[\[【(][^\]】)]+[\]】)])+", " ", body)
-    if asset == CASH_NAME:
-        for name in (NPAY_NAME, LOCAL_NAME):
-            if re.search(dict(ASSET_PATTERNS)[name], rest, re.I):
-                return {**result, "type": "transfer", "to_asset": name, "category": "충전", "merchant": f"{name} 충전"}
-    elif CHARGE_RE.search(t):
-        return fail("페이 충전 알림입니다. 충전은 카카오뱅크 출금 알림으로 한 번만 처리합니다.")
-
-    return {**result, "type": "expense", "category": classify(merchant)}
+    return {
+        "ok": True,
+        "reason": "",
+        "type": "expense",
+        "asset": asset,
+        "to_asset": None,
+        "amount": amount,
+        "merchant": merchant,
+        "category": classify(merchant),
+        "date": _extract_date(t, today).isoformat(),
+    }
